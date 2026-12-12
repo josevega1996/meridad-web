@@ -46,8 +46,7 @@ tbody tr.link{cursor:pointer}tbody tr.link:hover td{background:var(--tint)}
 <div class="wrap" id="app"></div>
 <script>
 const SUPABASE_URL = 'https://nnwnctzmpcxrckonensk.supabase.co';
-const ANON_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Im5ud25jdHptcGN4cmNrb25lbnNrIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTIwOTg4MzcsImV4cCI6MjEwNzY3NDgzN30.DUjcY1x4z4K2v9hjoFODdPjzmAFLxR0mbqhfFHKHJks'; // clave pública (anon): la seguridad la da la función del servidor, que solo responde a los correos de administración
-const REDIRECT = location.origin + '/admin/';
+const ANON_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Im5ud25jdHptcGN4cmNrb25lbnNrIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTIwOTg4MzcsImV4cCI6MjEwNzY3NDgzN30.DUjcY1x4z4K2v9hjoFODdPjzmAFLxR0mbqhfFHKHJks'; // clave pública (anon): la seguridad la da la función del servidor, que solo responde con una sesión de administración
 const $app = document.getElementById('app');
 const FEATURES = { tutor: 'Tutor', quizGeneration: 'Crear quiz', quizGrading: 'Corregir quiz', cardProposal: 'Tarjetas',
   transcription: 'Transcribir escritura', queryExpansion: 'Búsqueda (ampliar)', rerank: 'Búsqueda (ordenar)', studyExtraction: 'Textos de estudio',
@@ -67,86 +66,46 @@ function ago(s) {
 const store = { get(k, d) { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch (_) { return d; } }, set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (_) {} } };
 const sess = { get(k) { try { return sessionStorage.getItem(k); } catch (_) { return null; } }, set(k, v) { try { v == null ? sessionStorage.removeItem(k) : sessionStorage.setItem(k, v); } catch (_) {} } };
 
-// Sesión: Google por Supabase; el token vuelve en el fragmento de la URL y se guarda solo en esta pestaña.
-const hash = new URLSearchParams(location.hash.replace(/^#/, ''));
-if (hash.get('access_token')) { sess.set('at', hash.get('access_token')); sess.set('rt', hash.get('refresh_token')); }
-if (location.hash) history.replaceState(null, '', location.pathname);
-
-function signIn() { location.href = `${SUPABASE_URL}/auth/v1/authorize?provider=google&redirect_to=${encodeURIComponent(REDIRECT)}`; }
-function signOut() { sess.set('at', null); sess.set('rt', null); gate('Sesión cerrada.'); }
-async function refresh() {
-  const rt = sess.get('rt'); if (!rt) return false;
-  const r = await fetch(`${SUPABASE_URL}/auth/v1/token?grant_type=refresh_token`, { method: 'POST', headers: { apikey: ANON_KEY, 'content-type': 'application/json' }, body: JSON.stringify({ refresh_token: rt }) });
-  if (!r.ok) return false;
-  const j = await r.json(); sess.set('at', j.access_token); sess.set('rt', j.refresh_token); return true;
-}
+// Sesión: usuario y contraseña propios del panel (aparte de las cuentas de la app). El servidor entrega una sesión de
+// 12 horas que se guarda solo en esta pestaña. Tras 5 intentos fallidos el servidor bloquea el acceso 15 minutos.
+const API = `${SUPABASE_URL}/functions/v1/admin-stats`;
+const authHeaders = (extra = {}) => ({ apikey: ANON_KEY, Authorization: 'Bearer ' + sess.get('at'), ...extra });
+function signOut() { sess.set('at', null); gate('Sesión cerrada.'); }
 function gate(msg) {
   $app.innerHTML = `<div class="card center"><img class="logo" src="/assets/logo.png" alt="Meridad"><h1>Panel de Meridad</h1>
-    <p class="muted">${esc(msg || 'Solo para la cuenta de administración.')}</p><button id="g">Entrar con Google</button></div>`;
-  document.getElementById('g').onclick = signIn;
-}
-
-// Verificación en dos pasos (TOTP): sin el código de 6 dígitos de una app de autenticación, el servidor no entrega datos.
-const authAPI = (path, opts = {}) => fetch(SUPABASE_URL + '/auth/v1' + path,
-  { ...opts, headers: { apikey: ANON_KEY, Authorization: 'Bearer ' + sess.get('at'), 'content-type': 'application/json' } });
-async function mfa() {
-  const r = await authAPI('/user');
-  if (!r.ok) return gate('Tu sesión terminó. Vuelve a entrar.');
-  const factors = ((await r.json()).factors || []).filter(f => f.factor_type === 'totp');
-  const ready = factors.find(f => f.status === 'verified');
-  if (ready) return codeForm(ready.id, null);
-  // Un intento anterior sin terminar se descarta y se empieza de nuevo.
-  for (const f of factors) await authAPI('/factors/' + f.id, { method: 'DELETE' });
-  const e = await authAPI('/factors', { method: 'POST', body: JSON.stringify({ factor_type: 'totp', friendly_name: 'Panel Meridad', issuer: 'Meridad' }) });
-  if (!e.ok) return gate('No se pudo preparar la verificación en dos pasos. Inténtalo de nuevo.');
-  const j = await e.json();
-  codeForm(j.id, j.totp);
-}
-function codeForm(factorId, totp) {
-  $app.innerHTML = `<div class="card center"><img class="logo" src="/assets/logo.png" alt="Meridad">
-    <h1>${totp ? 'Activa la verificación en dos pasos' : 'Código de verificación'}</h1>
-    ${totp ? `<p class="muted">Solo la primera vez. Abre una app de autenticación (Google Authenticator, Microsoft Authenticator, Authy o la de Contraseñas del iPhone) y escanea este código.</p>
-      <img src="${esc(totp.qr_code.startsWith('data:') ? totp.qr_code : 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(totp.qr_code))}" alt="Código QR para la app de autenticación" style="width:200px;height:200px;background:#fff;border-radius:12px;padding:8px;margin:8px auto;display:block">
-      <p class="note">¿No puedes escanearlo? Escribe esta clave en la app:<br><code style="user-select:all;word-break:break-all">${esc(totp.secret)}</code></p>`
-      : '<p class="muted">Escribe el código de 6 dígitos que muestra tu app de autenticación.</p>'}
-    <form id="f"><label for="code">Código de 6 dígitos</label>
-      <input id="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" required>
-      <p class="err" id="err" role="alert"></p><button id="go" type="submit">Verificar</button></form>
-    <footer><a href="#" id="other">Entrar con otra cuenta</a></footer></div>`;
-  const code = document.getElementById('code'); code.focus();
-  document.getElementById('other').onclick = e => { e.preventDefault(); signOut(); };
+    <p class="muted">${esc(msg || 'Solo para la administración de Meridad.')}</p>
+    <form id="f"><label for="u">Usuario</label>
+      <input id="u" autocomplete="username" autocapitalize="none" spellcheck="false" required maxlength="128">
+      <label for="p">Contraseña</label>
+      <input id="p" type="password" autocomplete="current-password" required maxlength="256">
+      <p class="err" id="err" role="alert"></p><button id="go" type="submit">Entrar</button></form></div>`;
+  const u = document.getElementById('u'), p = document.getElementById('p');
+  u.value = store.get('admin_user', ''); (u.value ? p : u).focus();
   document.getElementById('f').onsubmit = async e => {
     e.preventDefault();
     const go = document.getElementById('go'), err = document.getElementById('err');
     go.disabled = true; err.textContent = '';
     try {
-      const c = await authAPI(`/factors/${factorId}/challenge`, { method: 'POST', body: '{}' });
-      if (!c.ok) throw new Error('challenge');
-      const v = await authAPI(`/factors/${factorId}/verify`, { method: 'POST', body: JSON.stringify({ challenge_id: (await c.json()).id, code: code.value.trim() }) });
-      if (!v.ok) { err.textContent = 'Código incorrecto o vencido. Escribe el que aparece ahora.'; go.disabled = false; code.select(); return; }
-      const j = await v.json(); sess.set('at', j.access_token); sess.set('rt', j.refresh_token);
-      load();
-    } catch (_) { err.textContent = 'No se pudo verificar. Revisa tu conexión.'; go.disabled = false; }
+      const r = await fetch(API, { method: 'POST', headers: { apikey: ANON_KEY, 'content-type': 'application/json' },
+        body: JSON.stringify({ action: 'login', user: u.value.trim(), password: p.value }) });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok) { err.textContent = j.error?.message || 'No se pudo entrar. Inténtalo de nuevo.'; go.disabled = false; p.select(); return; }
+      store.set('admin_user', u.value.trim()); sess.set('at', j.token); load();
+    } catch (_) { err.textContent = 'Sin conexión. Revisa tu red.'; go.disabled = false; }
   };
 }
 
 let state = { days: store.get('days', 30), sort: store.get('sort', ['last_seen', -1]), q: '', data: null,
   price: store.get('price', 9.99), fee: store.get('fee', 15), user: null, detail: null };
 
-async function load(retry = true) {
+async function load() {
   if (!sess.get('at')) return gate();
   $app.querySelector('#stamp')?.replaceChildren('Cargando…');
   let r;
   const extra = state.user ? `&user=${state.user}` : '';
-  try { r = await fetch(`${SUPABASE_URL}/functions/v1/admin-stats?days=${state.days}${extra}`, { headers: { apikey: ANON_KEY, Authorization: 'Bearer ' + sess.get('at') } }); }
+  try { r = await fetch(`${API}?days=${state.days}${extra}`, { headers: authHeaders() }); }
   catch (_) { return gate('Sin conexión. Revisa tu red e inténtalo de nuevo.'); }
-  if (r.status === 401 && retry && await refresh()) return load(false);
-  if (r.status === 401) return gate('Tu sesión terminó. Vuelve a entrar.');
-  if (r.status === 403) {
-    const j = await r.json().catch(() => ({}));
-    if (j.error?.type === 'mfa_required') return mfa();
-    sess.set('at', null); sess.set('rt', null); return gate('Esta cuenta no tiene acceso al panel.');
-  }
+  if (r.status === 401) { sess.set('at', null); return gate('Tu sesión terminó. Vuelve a entrar.'); }
   if (!r.ok) return gate('No se pudo leer el panel. Inténtalo en un momento.');
   if (r.status === 404 && state.user) { state.user = null; return load(); }
   if (state.user) { state.detail = await r.json(); return renderUser(); }
@@ -217,8 +176,8 @@ function bindBalance() {
     go.disabled = true; err.textContent = '';
     const body = { provider: document.getElementById('bp').value, amount_usd: Number(document.getElementById('ba').value), as_of: new Date(document.getElementById('bd').value).toISOString() };
     try {
-      let r = await fetch(`${SUPABASE_URL}/functions/v1/admin-stats`, { method: 'POST', headers: { apikey: ANON_KEY, Authorization: 'Bearer ' + sess.get('at'), 'content-type': 'application/json' }, body: JSON.stringify(body) });
-      if (r.status === 401 && await refresh()) r = await fetch(`${SUPABASE_URL}/functions/v1/admin-stats`, { method: 'POST', headers: { apikey: ANON_KEY, Authorization: 'Bearer ' + sess.get('at'), 'content-type': 'application/json' }, body: JSON.stringify(body) });
+      const r = await fetch(API, { method: 'POST', headers: authHeaders({ 'content-type': 'application/json' }), body: JSON.stringify(body) });
+      if (r.status === 401) { sess.set('at', null); return gate('Tu sesión terminó. Vuelve a entrar.'); }
       if (!r.ok) { err.textContent = r.status === 400 ? 'Revisa el monto y la fecha (no puede ser futura).' : 'No se pudo guardar. Inténtalo de nuevo.'; go.disabled = false; return; }
       load();
     } catch (_) { err.textContent = 'Sin conexión. Revisa tu red.'; go.disabled = false; }
