@@ -183,6 +183,22 @@ function bindBalance() {
     } catch (_) { err.textContent = 'Sin conexión. Revisa tu red.'; go.disabled = false; }
   };
 }
+// Cuentas eliminadas: registro anónimo (sin correo ni id), porque eliminar la cuenta borra los datos de la persona.
+function deletionsPanel(d) {
+  const x = d.deletions; if (!x) return '';
+  // signed_up_on es solo fecha: a mediodía local, para que no se corra un día por la zona horaria.
+  const day = s => s ? new Date(s + 'T12:00:00') : null;
+  const rows = (x.recent || []).map(r => `<tr><td>${date(r.deleted_at)}</td><td>${date(day(r.signed_up_on))}</td>
+    <td>${r.signed_up_on ? int(Math.max(0, Math.round((new Date(r.deleted_at) - day(r.signed_up_on)) / 864e5))) + ' d' : '—'}</td>
+    <td><span class="badge b-${esc(r.status)}">${STATUS[r.status] || esc(r.status || '—')}</span></td>
+    <td>${r.had_subscription ? 'Sí' : 'No'}</td><td>${esc((r.providers || []).join(', ') || '—')}</td><td class="num">${usd(r.total_cost_usd)}</td></tr>`).join('');
+  return `<div class="panel"><h2>Cuentas eliminadas</h2>
+    <p class="muted">${int(x.period)} en ${d.days} días · ${int(x.total)} en total · gasto de IA que dejaron: ${usd(x.cost_total)}. Sin correo ni identificador: al eliminar la cuenta se borran los datos de la persona.</p>
+    <div class="scroll"><table><thead><tr><th>Eliminada</th><th>Alta</th><th>Duró</th><th>Estado al eliminar</th><th>Pagó</th><th>Acceso</th><th class="num">USD IA</th></tr></thead><tbody>
+    ${rows || '<tr><td colspan="7" class="muted">Ninguna todavía (se registran desde el 13 de diciembre de 2026).</td></tr>'}
+    </tbody></table></div></div><div style="height:18px"></div>`;
+}
+
 function render() {
   const d = state.data, o = d.overview, days = d.days;
   const net = state.price * (1 - state.fee / 100);
@@ -244,6 +260,7 @@ function render() {
       ${d.models.map(m => `<tr><td>${esc(m.model)}</td><td class="num">${int(m.calls)}</td><td class="num">${int(m.tokens)}</td><td class="num">${usd(m.cost)}</td></tr>`).join('') || '<tr><td colspan="4" class="muted">Sin uso</td></tr>'}
     </tbody></table></div></div>
   </div><div style="height:18px"></div>
+  ${deletionsPanel(d)}
   <div class="panel"><h2>Usuarios</h2>
     <input class="search" id="q" placeholder="Buscar por correo" value="${esc(state.q)}">
     <div class="scroll"><table><thead><tr>${cols.map(([k, t, n]) => `<th data-k="${k}" class="${n ? 'num' : ''}">${t}${k === sk ? (sd > 0 ? ' ▲' : ' ▼') : ''}</th>`).join('')}</tr></thead><tbody>
