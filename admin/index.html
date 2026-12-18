@@ -27,6 +27,7 @@ tr.warn td{background:color-mix(in srgb,var(--danger) 9%,transparent)}
 .badge{display:inline-block;padding:1px 9px;border-radius:99px;font-size:12px;font-weight:800}
 .b-active{background:color-mix(in srgb,var(--salvia) 18%,transparent);color:var(--salvia)}
 .b-trial{background:var(--tint);color:var(--ink)}
+.b-free{background:var(--tint);color:var(--muted)}
 .b-expired{background:color-mix(in srgb,var(--danger) 15%,transparent);color:var(--danger)}
 .alerts li{margin:6px 0}
 .search{width:100%;max-width:320px;min-height:40px;margin:0 0 10px}
@@ -52,7 +53,7 @@ const FEATURES = { tutor: 'Tutor', quizGeneration: 'Crear quiz', quizGrading: 'C
   transcription: 'Transcribir escritura', queryExpansion: 'Búsqueda (ampliar)', rerank: 'Búsqueda (ordenar)', studyExtraction: 'Textos de estudio',
   photoText: 'Foto a texto', actions: 'Acciones', learnerReport: 'Perfil del estudiante', attentive: 'Tutor atento', drawing: 'Dibujos', voice: 'Voz natural',
   lab: 'Laboratorio', unknown: 'Sin dato (versión 1.0)' };
-const STATUS = { active: 'Suscrito', trial: 'Prueba', expired: 'Vencido' };
+const STATUS = { active: 'Suscrito', trial: 'Prueba', free: 'Gratis', expired: 'Bloqueado' };
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const usd = n => { n = Number(n || 0); return '$' + (n < 1 && n > 0 ? n.toFixed(4) : n.toFixed(2)); };
 const int = n => Number(n || 0).toLocaleString('es');
@@ -207,8 +208,11 @@ function render() {
   const margin = revenue - cost30;
   const perUser30 = u => Number(u.period_cost) * 30 / days;
   const soon = Date.now() + 2 * 864e5;
+  const fb = d.free_budget, fbPct = fb && fb.budget ? Math.round(100 * Number(fb.spent) / Number(fb.budget)) : null;
   const alerts = [
-    ...d.users.filter(u => u.daily_cost_usd && Number(u.today_cost) >= 0.8 * Number(u.daily_cost_usd))
+    ...(fb && fb.saver ? [`<b>Plan gratis en modo ahorro:</b> las cuentas gratis ya gastaron ${usd(fb.spent)} de ${usd(fb.budget)} este mes. Tienen menos mensajes y no tienen dibujos hasta el día 1.`]
+      : fbPct != null && fbPct >= 50 ? [`El plan gratis lleva <b>${fbPct}%</b> de su tope del mes (${usd(fb.spent)} de ${usd(fb.budget)}).${fbPct >= 80 ? ' <b>Pronto pasará a modo ahorro.</b>' : ''}`] : []),
+    ...d.users.filter(u => u.status !== 'free' && u.daily_cost_usd && Number(u.today_cost) >= 0.8 * Number(u.daily_cost_usd))
       .map(u => `<b>${esc(u.email)}</b> usó hoy ${usd(u.today_cost)} de su tope de ${usd(u.daily_cost_usd)}.`),
     ...d.users.filter(u => u.status === 'active' && perUser30(u) > net)
       .map(u => `<b>${esc(u.email)}</b> cuesta ~${usd(perUser30(u))}/mes y deja ${usd(net)}: <b>pierdes dinero</b> con esta cuenta.`),
@@ -239,7 +243,8 @@ function render() {
   <div class="grid">
     ${kpi('Usuarios', int(o.users), `+${int(o.new_7)} en 7 días · +${int(o.new_30)} en 30`)}
     ${kpi('Activos', `${int(o.active_1)} / ${int(o.active_7)} / ${int(o.active_30)}`, 'hoy / 7 días / 30 días')}
-    ${kpi('Planes', `${int(o.subscribed)} · ${int(o.trial)} · ${int(o.expired)}`, 'suscritos · en prueba · vencidos')}
+    ${kpi('Planes', `${int(o.subscribed)} · ${int(o.trial)} · ${int(o.free)}`, 'suscritos · en prueba · gratis')}
+    ${fb ? kpi('Plan gratis este mes', fb.budget ? `${usd(fb.spent)}<small> / ${usd(fb.budget)}</small>` : usd(fb.spent), fb.saver ? 'modo ahorro activo' : fbPct != null ? `${fbPct}% del tope` : 'sin tope', fb.saver || fbPct >= 80 ? 'bad' : '') : ''}
     ${kpi('Conversión', o.users ? Math.round(100 * o.ever_subscribed / o.users) + '%' : '—', `${int(o.ever_subscribed)} han pagado alguna vez`)}
     ${kpi('Gasto IA hoy', usd(o.cost_today), `7 días: ${usd(o.cost_7)}`)}
     ${kpi(`Gasto IA ${days} días`, usd(o.cost_period), `≈ ${usd(cost30)} al mes · total ${usd(o.cost_total)}`)}
@@ -314,7 +319,7 @@ function renderUser() {
     <button class="btn primary" id="reload">Actualizar</button><button class="btn" id="csv">Exportar llamadas</button><button class="btn" id="out">Salir</button></div>
   <button class="back" id="back">← Todos los usuarios</button>
   <div class="who"><h2>${esc(u.email || state.user)}</h2><span class="badge b-${esc(u.status)}">${STATUS[u.status] || esc(u.status || '')}</span>
-    <span class="note">Alta ${date(u.created_at)} · ${u.status === 'active' ? (u.renews_at ? 'renueva ' + date(u.renews_at) : 'suscrito') : u.status === 'trial' ? 'prueba hasta ' + date(u.trial_ends_at) : 'sin plan'} · última conexión ${ago(u.last_seen)}</span></div>
+    <span class="note">Alta ${date(u.created_at)} · ${u.status === 'active' ? (u.renews_at ? 'renueva ' + date(u.renews_at) : 'suscrito') : u.status === 'trial' ? 'prueba hasta ' + date(u.trial_ends_at) : u.status === 'free' ? 'plan gratis' : 'sin IA'} · última conexión ${ago(u.last_seen)}</span></div>
   <div class="grid">
     ${kpi(`Gasto ${days} días`, usd(cost), `≈ ${usd(cost30)} al mes`)}
     ${kpi('Gasto total', usd(u.total_cost), `${int(u.total_calls)} llamadas · ${int(u.total_images)} dibujos`)}
